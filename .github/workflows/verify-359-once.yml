@@ -135,9 +135,10 @@ jobs:
             -DOPENSSL_ROOT_DIR="$deps" -DOPENSSL_USE_STATIC_LIBS=OFF \
             -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$build/bin" \
             -DEMULE_BITTORRENT=ON -DEMULE_ED3K=OFF -DEMULE_HOSTER_UPLOAD=OFF \
-            -DEMULE_HOSTER_JD=OFF -DEMULE_QUIC_NATT=OFF -DEMULE_SPECIALDLP=OFF \
+            -DEMULE_HOSTER_JD=OFF -DEMULE_QUIC_NATT=ON -DEMULE_SPECIALDLP=OFF \
             -DEMULE_USENET_RAPIDYENC=OFF -DEMULE_USENET_PAR2=OFF -DEMULE_LOCAL_OCR=OFF \
             -DEMULE_BUILD_TESTS=OFF -DEMULE_LIVE_TESTS=OFF -DEMULE_SEED_FROM_SOURCE_TREE=ON
+          grep -qx 'EMULE_QUIC_NATT:BOOL=ON' "$build/CMakeCache.txt"
           grep -qx 'EMULE_ED3K_ACTIVE:INTERNAL=OFF' "$build/CMakeCache.txt"
           grep -qx 'EMULE_BITTORRENT:BOOL=ON' "$build/CMakeCache.txt"
           cmake --build "$build" --target emulecored --parallel 2
