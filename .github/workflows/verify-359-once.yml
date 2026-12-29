@@ -1,0 +1,160 @@
+name: Validate eMuleQt issue 359 (isolated)
+
+# CI-only branch, never merge this workflow into the contribution or upstream.
+# Stage the two tests/ci files first, then add this workflow in one explicit push.
+'on':
+  push:
+    branches: ['ci/verify-359-once']
+    paths: ['.github/workflows/verify-359-once.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-359-once
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/ci/verify-359-once' && github.repository == 'RivageByte/emule-qt' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      BASE: '052c70691ae02259bfed1d5d6ba0805919bbb477'
+      QT_VERSION: '6.12.1'
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+    steps:
+      - name: Checkout (no persisted credentials)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified tag
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+
+      - name: Verify exact source and CI-only files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/ci/verify-359-once
+          test "$GITHUB_REPOSITORY" = RivageByte/emule-qt
+          git fetch --no-tags --depth=1 https://github.com/ModderMule/emule-qt.git "$BASE"
+          test "$(git rev-parse FETCH_HEAD)" = "$BASE"
+          diff -u <(printf '%s\n' .github/workflows/verify-359-once.yml tests/ci/emule-qt-359-bt-incoming-refresh.patch tests/ci/regression-real-daemon-359.py) <(git diff --name-only "$BASE" HEAD | LC_ALL=C sort)
+          test "$(git hash-object src/daemon/IpcClientHandler.cpp)" = 0e21eb551c39eb46088c2910f6e0608b5f4fbde2
+          test "$(git hash-object scripts/build-linux-deps.sh)" = c070a7d69cd1ffbed32f6e2fdb5e062944fa6f48
+          test "$(git hash-object .gitmodules)" = f5fe8916ce6d3bcc800755cdbae389017fee9813
+          echo '9459623966db7a139710089d9f238b6985008c623af6fe22a327ad32c26934cf  tests/ci/emule-qt-359-bt-incoming-refresh.patch' | sha256sum -c -
+          echo '2fdaee9c138b9a7a97867bb42e7aad8f04e8c1b2bdf2695b48279540e01df926  tests/ci/regression-real-daemon-359.py' | sha256sum -c -
+          git apply --check tests/ci/emule-qt-359-bt-incoming-refresh.patch
+          echo 'Source, build script and patch are exact.'
+
+      - name: Install only basic release runtime and isolation tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates curl file git iproute2 util-linux python3 libgl1 libegl1 libx11-6 libx11-xcb1 libxcb1 libfontconfig1 libfreetype6 libcom-err2 libgpg-error0
+          df -h "$RUNNER_TEMP"
+
+      - name: Verify loopback-only namespace is available (no daemon yet)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net --pid --fork --kill-child -- bash -euo pipefail -c '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 python3 -c "import socket; assert {name for _, name in socket.if_nameindex()} == {\"lo\"}; s=socket.socket(); s.bind((\"127.0.0.1\",0)); print(\"loopback isolation PASS\")"
+          ' verify "$USER"
+
+      - name: Official v0.8.31 baseline (strict expected reproduction)
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/baseline359"
+          mkdir -p "$baseline"
+          asset="$baseline/eMuleQt-v0.8.31-linux-x86_64.tar.gz"
+          curl --fail --location --silent --show-error --retry 2 --max-time 180 --max-filesize 113757417 'https://github.com/ModderMule/emule-qt/releases/download/v0.8.31/eMuleQt-v0.8.31-linux-x86_64.tar.gz' -o "$asset"
+          test "$(stat -c %s "$asset")" = 113757417
+          echo "7a3f29f3aa36e2580ecc7a9771ea85fa84bbe785f8e4eb667e98a9501cdeb80c  $asset" | sha256sum -c -
+          tar --extract --gzip --file "$asset" --directory "$baseline" --no-same-owner --no-same-permissions
+          core="$baseline/eMuleQt/emulecored"
+          test -x "$core"
+          timeout --signal=TERM --kill-after=20s 360s sudo unshare --net --pid --fork --kill-child -- bash -euo pipefail -c '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 python3 "$2" --core "$3" --expect-stale
+          ' verify "$USER" "$GITHUB_WORKSPACE/tests/ci/regression-real-daemon-359.py" "$core"
+          # Only a precise reproduction reaches here; no pass on arbitrary failures.
+
+      - name: Apply exact patch for new build (local runner only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git apply tests/ci/emule-qt-359-bt-incoming-refresh.patch
+          test "$(git hash-object src/daemon/IpcClientHandler.cpp)" = 06fd9ab25b75f510e03d91593a41eb579debb967
+          test "$(git diff --name-only)" = src/daemon/IpcClientHandler.cpp
+          # Only the required public submodule, pinned by upstream gitlink.
+          git submodule update --init external/enodemeta
+          test "$(git -C external/enodemeta rev-parse HEAD)" = "$(git ls-tree "$BASE" external/enodemeta | awk '{print $3}')"
+
+      - name: Install pinned public build tools and Qt SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends \
+            build-essential make perl ninja-build pkg-config python3-venv protobuf-compiler \
+            zlib1g-dev liblzma-dev libbz2-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev \
+            libdbus-1-dev libglib2.0-dev libpulse-dev libva-dev libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrandr-dev libxrender-dev libxfixes-dev libxi-dev \
+            libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-render-util0-dev libxcb-shape0-dev libxcb-xinerama0-dev libxcb-xkb-dev libxcb-randr0-dev
+          python3 -m venv "$RUNNER_TEMP/tools359"
+          "$RUNNER_TEMP/tools359/bin/python" -m pip install --disable-pip-version-check --no-cache-dir 'cmake==3.31.6' 'aqtinstall==3.3.0'
+          "$RUNNER_TEMP/tools359/bin/aqt" install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qthttpserver qtwebsockets qtmultimedia qtgrpc -O "$RUNNER_TEMP/Qt359"
+          echo "$RUNNER_TEMP/tools359/bin" >> "$GITHUB_PATH"
+          df -h "$RUNNER_TEMP"
+
+      - name: Build exact public dependencies and candidate core, no release packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          qt="$RUNNER_TEMP/Qt359/$QT_VERSION/gcc_64"
+          deps="$RUNNER_TEMP/linux-deps359"
+          build="$RUNNER_TEMP/build359"
+          # Conservative free-space gate; no system image cleanup or storage add-on.
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2{print $4}')" -ge 6291456
+          # Official upstream script pins and verifies OpenSSL/ngtcp2/Boost archives.
+          scripts/build-linux-deps.sh "$deps"
+          cmake -S . -B "$build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt;$deps" \
+            -DOPENSSL_ROOT_DIR="$deps" -DOPENSSL_USE_STATIC_LIBS=OFF \
+            -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$build/bin" \
+            -DEMULE_BITTORRENT=ON -DEMULE_ED3K=OFF -DEMULE_HOSTER_UPLOAD=OFF \
+            -DEMULE_HOSTER_JD=OFF -DEMULE_QUIC_NATT=OFF -DEMULE_SPECIALDLP=OFF \
+            -DEMULE_USENET_RAPIDYENC=OFF -DEMULE_USENET_PAR2=OFF -DEMULE_LOCAL_OCR=OFF \
+            -DEMULE_BUILD_TESTS=OFF -DEMULE_LIVE_TESTS=OFF -DEMULE_SEED_FROM_SOURCE_TREE=ON
+          grep -qx 'EMULE_ED3K_ACTIVE:INTERNAL=OFF' "$build/CMakeCache.txt"
+          grep -qx 'EMULE_BITTORRENT:BOOL=ON' "$build/CMakeCache.txt"
+          cmake --build "$build" --target emulecored --parallel 2
+          test -x "$build/bin/emulecored"
+          df -h "$RUNNER_TEMP"
+
+      - name: Patched real daemon (every assertion must pass)
+        shell: bash
+        run: |
+          set -euo pipefail
+          qt="$RUNNER_TEMP/Qt359/$QT_VERSION/gcc_64"
+          deps="$RUNNER_TEMP/linux-deps359"
+          core="$RUNNER_TEMP/build359/bin/emulecored"
+          timeout --signal=TERM --kill-after=20s 360s sudo unshare --net --pid --fork --kill-child -- bash -euo pipefail -c '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LD_LIBRARY_PATH="$4" QT_PLUGIN_PATH="$5" python3 "$2" --core "$3"
+          ' verify "$USER" "$GITHUB_WORKSPACE/tests/ci/regression-real-daemon-359.py" "$core" "$qt/lib:$deps/lib" "$qt/plugins"
