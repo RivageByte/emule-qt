@@ -1,0 +1,233 @@
+name: Validate eMuleQt issue 359 Windows UNC (targeted)
+on:
+  push:
+    branches:
+      - ci/verify-359-windows-unc-once
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'RivageByte/emule-qt' && github.ref == 'refs/heads/ci/verify-359-windows-unc-once' && github.event.repository.private == false
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact public base (no persisted credentials)
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Extract exact baseline and patched preference code, no daemon
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD^).Trim() -ne '052c70691ae02259bfed1d5d6ba0805919bbb477') { throw 'Unexpected base' }
+          $changed = @(git diff --name-only HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne 1 -or $changed[0] -ne '.github/workflows/verify-359-windows-unc-once.yml') { throw 'Unexpected CI branch contents' }
+          git fetch --depth=1 origin refs/heads/fix/359-bt-incoming-refresh
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD).Trim() -ne 'b93ca7a0a4de73dfc6f02396ec399fd31b4f8c8d') { throw 'PR #361 source changed or unavailable' }
+          python -m pip --version
+          $extractor = Join-Path $env:RUNNER_TEMP 'unc359-extract.py'
+          @'
+          import os, pathlib, re, subprocess
+          from pathlib import Path
+          root = Path(os.environ["GITHUB_WORKSPACE"])
+          out = Path(os.environ["RUNNER_TEMP"]) / "unc359-harness"
+          out.mkdir(exist_ok=False)
+          def git(*args):
+              return subprocess.check_output(["git", "-C", str(root), *args])
+          base = "052c70691ae02259bfed1d5d6ba0805919bbb477"
+          patch = "b93ca7a0a4de73dfc6f02396ec399fd31b4f8c8d"
+          path = "src/daemon/IpcClientHandler.cpp"
+          for rev, expected in [(base,"0e21eb551c39eb46088c2910f6e0608b5f4fbde2"),(patch,"06fd9ab25b75f510e03d91593a41eb579debb967")]:
+              assert git("rev-parse",rev+":"+path).decode().strip() == expected
+          assert git("rev-parse",base+":src/bt/BtTypes.h").decode().strip() == "3a1928a8bd67c25f2dcc1e9e0bf6403be9636c91"
+          assert git("rev-parse","HEAD:src/bt/BtTypes.h").decode().strip() == "3a1928a8bd67c25f2dcc1e9e0bf6403be9636c91"
+          (out/"BtTypes.h").write_bytes(git("show",base+":src/bt/BtTypes.h"))
+          assert git("diff","--name-only",base,patch).decode().splitlines() == [path]
+          bridge = git("show",base+":src/daemon/BtBridge.cpp").decode("utf-8")
+          expr = "s.downloadDir = thePrefs.btDownloadDir().isEmpty() ? thePrefs.incomingDir() : thePrefs.btDownloadDir();"
+          assert bridge.count(expr) == 1
+          def extract(rev,name):
+              text = git("show",rev+":"+path).decode("utf-8")
+              a = "    const QCborMap after = thePrefs.toIpcMap();"
+              b = "    // MFC PPgSecurity::OnApply: a stricter server filter prunes the list at once"
+              begin, end = text.index(a), text.index(b)
+              block = text[begin:end]
+              assert block.count(a)==1 and block.count("outcome.btChanged = true;") >= 3
+              block = block.replace(a,"    const QCborMap after = afterPrefs;",1)
+              return "inline bool "+name+"(const QCborMap& before, const QCborMap& afterPrefs, const Changes& changes) {\n    Outcome outcome;\n"+block+"    return outcome.btChanged;\n}\n"
+          header = "#pragma once\n#include <QCborMap>\n#include <QCborValue>\n#include <QString>\n#include <vector>\n#include <utility>\nstruct Outcome { bool btChanged=false, usenetChanged=false, ed3kChanged=false; };\nusing Changes = std::vector<std::pair<QString,QCborValue>>;\n"
+          header += extract(base,"baselineChanged") + extract(patch,"patchedChanged")
+          (out/"preference_slice.h").write_text(header,encoding="utf-8")
+          print("Exact baseline/patch source blobs and unchanged BtTypes verified.")
+          '@ | Set-Content -Encoding utf8 -LiteralPath $extractor
+          python $extractor
+          if ($LASTEXITCODE -ne 0) { throw 'Exact source extraction failed' }
+          $harness = Join-Path $env:RUNNER_TEMP 'unc359-harness'
+          @'
+          #include "preference_slice.h"
+          #include "BtTypes.h"
+          #include <QCoreApplication>
+          #include <QDir>
+          #include <QFile>
+          #include <QFileInfo>
+          #include <QByteArray>
+          #include <iostream>
+          #include <stdexcept>
+          
+          static unsigned passed = 0;
+          static void check(bool result, const char* name)
+          {
+              if (!result) throw std::runtime_error(name);
+              ++passed;
+              std::cout << "PASS " << name << '\n';
+          }
+          static QCborMap prefs(const QString& incoming, const QString& overrideDir = {})
+          {
+              QCborMap m;
+              m.insert(QStringLiteral("incomingDir"), QCborValue(incoming));
+              m.insert(QStringLiteral("btDownloadDir"), QCborValue(overrideDir));
+              return m;
+          }
+          static QString effective(const QCborMap& m)
+          {
+              // Adapter for the same selection expression in BtBridge.cpp (verified by extractor).
+              const QString over = m.value(QStringLiteral("btDownloadDir")).toString();
+              return over.isEmpty() ? m.value(QStringLiteral("incomingDir")).toString() : over;
+          }
+          static Changes change(const QString& key, const QString& value)
+          {
+              return {{key, QCborValue(value)}};
+          }
+          static QString native(const QString& dir)
+          {
+              return QString::fromStdString(eMule::bt::toLtPath(dir));
+          }
+          static void writeFixture(const QString& dir, const QString& name)
+          {
+              // Use the actual eMuleQt native path helper; no libtorrent session is created.
+              const QString path = native(dir) + QLatin1Char('\\') + name;
+              QFile file(path);
+              if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+                  throw std::runtime_error(file.errorString().toStdString());
+              if (file.write("fixture", 7) != 7)
+                  throw std::runtime_error("short fixture write");
+              file.close();
+          }
+          int main(int argc, char** argv)
+          {
+              QCoreApplication app(argc, argv);
+              try {
+                  const auto args = app.arguments();
+                  if (args.size() != 4) throw std::runtime_error("expected three fixture UNC directories");
+                  const QString a = args.at(1), b = args.at(2), o = args.at(3);
+                  for (const auto& dir : {a,b,o}) {
+                      if (!dir.startsWith(QStringLiteral("//localhost/")) || !QDir(dir).exists())
+                          throw std::runtime_error("fixture is not accessible over the local UNC path");
+                  }
+                  check(native(a).startsWith(QStringLiteral("\\\\localhost\\")) && !native(a).contains(QLatin1Char('/')), "actual Qt UNC normalization");
+                  check(QDir(native(a)).exists() && QDir(native(b)).exists() && QDir(native(o)).exists(), "normalized UNC folders accessible");
+                  const auto prev = prefs(a), next = prefs(b);
+                  const auto edits = change(QStringLiteral("incomingDir"), b);
+                  check(!baselineChanged(prev,next,edits), "baseline misses UNC incoming change");
+                  check(patchedChanged(prev,next,edits), "patched detects UNC incoming change");
+                  QString oldCache = effective(prev), newCache = effective(prev);
+                  if (baselineChanged(prev,next,edits)) oldCache=effective(next);
+                  if (patchedChanged(prev,next,edits)) newCache=effective(next);
+                  check(oldCache == a && newCache == b, "old cache versus refreshed UNC path");
+                  writeFixture(oldCache, QStringLiteral("baseline-old.txt"));
+                  writeFixture(newCache, QStringLiteral("patched-new.txt"));
+                  check(QFileInfo::exists(QDir(a).filePath(QStringLiteral("baseline-old.txt"))) &&
+                        QFileInfo::exists(QDir(b).filePath(QStringLiteral("patched-new.txt"))) &&
+                        !QFileInfo::exists(QDir(a).filePath(QStringLiteral("patched-new.txt"))) &&
+                        !QFileInfo::exists(QDir(b).filePath(QStringLiteral("baseline-old.txt"))), "real files written only to expected UNC directories");
+                  const auto overBefore = prefs(a,o), overAfter = prefs(b,o);
+                  check(!patchedChanged(overBefore,overAfter,edits) && effective(overAfter) == o, "unchanged explicit override on UNC incoming edit");
+                  writeFixture(effective(overAfter), QStringLiteral("override.txt"));
+                  check(QFileInfo::exists(QDir(o).filePath(QStringLiteral("override.txt"))) && !QFileInfo::exists(QDir(b).filePath(QStringLiteral("override.txt"))), "explicit UNC override actual write");
+                  const auto clear = change(QStringLiteral("btDownloadDir"), {});
+                  check(baselineChanged(overAfter,next,clear) && patchedChanged(overAfter,next,clear) && effective(next)==b, "clearing override inherits new UNC directory");
+                  check(!patchedChanged(next,next,edits), "unchanged path does not refresh");
+                  check(!patchedChanged(next,next,change(QStringLiteral("unrelated"),QStringLiteral("x"))), "unrelated preference does not refresh");
+                  writeFixture(effective(next), QStringLiteral("cleared-override.txt"));
+                  check(QFileInfo::exists(QDir(b).filePath(QStringLiteral("cleared-override.txt"))) && !QFileInfo::exists(QDir(o).filePath(QStringLiteral("cleared-override.txt"))), "cleared override actual UNC write");
+                  std::cout << "TARGETED_UNC_PASS " << passed << " checks\n";
+                  return passed == 12 ? 0 : 1;
+              } catch (const std::exception& e) {
+                  std::cerr << "FAIL " << e.what() << '\n';
+                  return 1;
+              }
+          }
+          '@ | Set-Content -Encoding utf8 -LiteralPath (Join-Path $harness 'main.cpp')
+          @'
+          cmake_minimum_required(VERSION 3.21)
+          project(unc359 LANGUAGES CXX)
+          set(CMAKE_CXX_STANDARD 20)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          find_package(Qt6 6.12.1 EXACT REQUIRED COMPONENTS Core)
+          add_executable(unc359 main.cpp)
+          target_link_libraries(unc359 PRIVATE Qt6::Core)
+          if(MSVC)
+            target_compile_options(unc359 PRIVATE /utf-8 /W4)
+          endif()
+          '@ | Set-Content -Encoding utf8 -LiteralPath (Join-Path $harness 'CMakeLists.txt')
+      - name: Install exact Qt Core SDK using upstream wrapper
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install 'aqtinstall==3.3.0'
+          if ($LASTEXITCODE -ne 0) { throw 'aqt install failed' }
+          $qtDir = Join-Path $env:RUNNER_TEMP 'qt359'
+          $qtRoot = Join-Path $qtDir '6.12.1\msvc2022_64'
+          New-Item -ItemType Directory -Force $qtRoot | Out-Null
+          $aqtArgs = @('install-qt','windows','desktop','6.12.1','win64_msvc2022_64','--archives','qtbase','-O',$qtDir,'--base','https://ftp.fau.de/qtproject/')
+          if (Get-Command 7z -ErrorAction SilentlyContinue) { $aqtArgs += @('--external','7z') }
+          python scripts/aqt-win.py @aqtArgs
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$qtRoot\lib\cmake\Qt6Core\Qt6CoreConfig.cmake")) { throw 'Exact Qt Core SDK unavailable' }
+          "QT_ROOT_DIR=$qtRoot" >> $env:GITHUB_ENV
+          "$qtRoot\bin" >> $env:GITHUB_PATH
+      - name: Select MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build targeted Windows native harness
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $harness = Join-Path $env:RUNNER_TEMP 'unc359-harness'
+          cmake -S $harness -B "$harness\build" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+          cmake --build "$harness\build" --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
+      - name: Verify native UNC paths via existing local admin share
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # No share, service or firewall configuration changes. Use only a pre-existing
+          # local administrator share on this ephemeral Windows runner, with synthetic bytes.
+          $root = Join-Path ([System.IO.Path]::GetTempPath()) "unc359-fixture-$env:GITHUB_RUN_ID"
+          if ($root -notmatch '^[A-Za-z]:\\' -or (Test-Path -LiteralPath $root)) { throw 'Invalid fixture root' }
+          $drive = $root.Substring(0,1)
+          $shareName = ('{0}$' -f $drive)
+          $share = Get-SmbShare -Name $shareName -ErrorAction Stop
+          if ($share.Path.TrimEnd('\') -ne ($drive+':')) { throw 'Existing local admin share unavailable' }
+          foreach ($name in @('incoming-a','incoming-b','explicit')) { New-Item -ItemType Directory -Path (Join-Path $root $name) -Force | Out-Null }
+          $rest = $root.Substring(3).Replace('\','/')
+          $unc = ('//localhost/{0}/{1}' -f $shareName,$rest)
+          foreach ($name in @('incoming-a','incoming-b','explicit')) {
+            $native = ($unc+'/'+$name).Replace('/','\')
+            if (-not (Test-Path -LiteralPath $native -PathType Container)) { throw 'No existing local loopback UNC access; no share will be created' }
+          }
+          Write-Host 'Native Windows local UNC access confirmed; no share/firewall changes.'
+          $exe = Join-Path $env:RUNNER_TEMP 'unc359-harness\build\unc359.exe'
+          $result = & $exe ($unc+'/incoming-a') ($unc+'/incoming-b') ($unc+'/explicit') 2>&1
+          $code = $LASTEXITCODE
+          $result | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0 -or ($result -join [char]10) -notmatch 'TARGETED_UNC_PASS 12 checks') { throw 'Targeted native UNC test failed' }
+          $expected = @('incoming-a\baseline-old.txt','incoming-b\patched-new.txt','incoming-b\cleared-override.txt','explicit\override.txt')
+          foreach ($rel in $expected) {
+            $file = Join-Path $root $rel
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Content -LiteralPath $file -Raw) -ne 'fixture') { throw "Local UNC backing verification failed: $rel" }
+          }
+          if (@(Get-ChildItem -LiteralPath $root -Recurse -File).Count -ne 4) { throw 'Unexpected fixture output' }
+          Write-Host 'Backing filesystem confirmed: all four synthetic files at exact locations. No daemon, torrent, or non-loopback test traffic.'
