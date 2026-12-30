@@ -97,9 +97,12 @@ jobs:
           git apply tests/ci/emule-qt-359-bt-incoming-refresh.patch
           test "$(git hash-object src/daemon/IpcClientHandler.cpp)" = 06fd9ab25b75f510e03d91593a41eb579debb967
           test "$(git diff --name-only)" = src/daemon/IpcClientHandler.cpp
-          # Only the required public submodule, pinned by upstream gitlink.
-          git submodule update --init external/enodemeta
-          test "$(git -C external/enodemeta rev-parse HEAD)" = "$(git ls-tree "$BASE" external/enodemeta | awk '{print $3}')"
+          # Initialize only the two public build submodules, pinned by upstream gitlinks.
+          git submodule update --init external/enodemeta external/specialdlp
+          for dep in external/enodemeta external/specialdlp; do
+            test "$(git -C "$dep" rev-parse HEAD)" = "$(git ls-tree "$BASE" "$dep" | awk '{print $3}')"
+          done
+          test -f external/specialdlp/include/specialdlp.h
 
       - name: Install pinned public build tools and Qt SDK
         shell: bash
@@ -131,14 +134,15 @@ jobs:
           # Official upstream script pins and verifies OpenSSL/ngtcp2/Boost archives.
           scripts/build-linux-deps.sh "$deps"
           cmake -S . -B "$build" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt;$deps" \
+            -DCMAKE_BUILD_TYPE=Release -DEMULE_RELEASE_DEBUG_INFO=OFF -DCMAKE_PREFIX_PATH="$qt;$deps" \
             -DOPENSSL_ROOT_DIR="$deps" -DOPENSSL_USE_STATIC_LIBS=OFF \
             -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$build/bin" \
             -DEMULE_BITTORRENT=ON -DEMULE_ED3K=OFF -DEMULE_HOSTER_UPLOAD=OFF \
-            -DEMULE_HOSTER_JD=OFF -DEMULE_QUIC_NATT=ON -DEMULE_SPECIALDLP=OFF \
-            -DEMULE_USENET_RAPIDYENC=OFF -DEMULE_USENET_PAR2=OFF -DEMULE_LOCAL_OCR=OFF \
+            -DEMULE_QUIC_NATT=ON -DEMULE_SPECIALDLP=ON \
+            -DEMULE_LOCAL_OCR=OFF \
             -DEMULE_BUILD_TESTS=OFF -DEMULE_LIVE_TESTS=OFF -DEMULE_SEED_FROM_SOURCE_TREE=ON
           grep -qx 'EMULE_QUIC_NATT:BOOL=ON' "$build/CMakeCache.txt"
+          grep -qx 'EMULE_SPECIALDLP:BOOL=ON' "$build/CMakeCache.txt"
           grep -qx 'EMULE_ED3K_ACTIVE:INTERNAL=OFF' "$build/CMakeCache.txt"
           grep -qx 'EMULE_BITTORRENT:BOOL=ON' "$build/CMakeCache.txt"
           cmake --build "$build" --target emulecored --parallel 2
