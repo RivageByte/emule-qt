@@ -1,0 +1,236 @@
+name: 'Verify eMuleQt #364 Windows deletion (one shot)'
+'on':
+  push:
+    branches:
+    - ci/verify-364-win-delete-once
+permissions:
+  contents: read
+env:
+  VCPKG_TARGET_TRIPLET: x64-windows-release
+  VCPKG_DISABLE_METRICS: '1'
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+jobs:
+  verify:
+    if: github.repository == 'RivageByte/emule-qt' && github.ref == 'refs/heads/ci/verify-364-win-delete-once' && github.event.repository.private == false
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+    - name: Checkout fork (no credentials)
+      uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - name: Use exact upstream source and regression-only patch
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        if ((git rev-parse HEAD^).Trim() -ne '052c70691ae02259bfed1d5d6ba0805919bbb477') { throw 'Unexpected CI branch base' }
+        $paths = @(git diff --name-only HEAD^ HEAD)
+        if ($LASTEXITCODE -ne 0 -or $paths.Count -ne 1 -or $paths[0] -ne '.github/workflows/verify-364-win-delete-once.yml') { throw 'Unexpected trigger commit' }
+        git fetch --no-tags --depth=1 https://github.com/ModderMule/emule-qt.git e56d1ae5ab65c1db7c9b7cf424d65e33e5492c51
+        if ($LASTEXITCODE -ne 0 -or (git rev-parse FETCH_HEAD).Trim() -ne 'e56d1ae5ab65c1db7c9b7cf424d65e33e5492c51') { throw 'Exact public source unavailable' }
+        git checkout --detach FETCH_HEAD
+        if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD).Trim() -ne 'e56d1ae5ab65c1db7c9b7cf424d65e33e5492c51') { throw 'Wrong public source' }
+        git submodule update --init external/enodemeta external/specialdlp
+        if ($LASTEXITCODE -ne 0) { throw 'Public submodules missing' }
+        if ((git rev-parse 'HEAD:src/core/files/KnownFile.cpp').Trim() -ne '83ce79bcaebba1699083316993a787f5d1b5bf6e') { throw 'Wrong baseline blob: src/core/files/KnownFile.cpp' }
+        if ((git rev-parse 'HEAD:src/bt/BtSession.cpp').Trim() -ne '1c75fefe02e789a278950ff5ea52c0d82ae63d7b') { throw 'Wrong baseline blob: src/bt/BtSession.cpp' }
+        if ((git rev-parse 'HEAD:tests/tst_KnownFile.cpp').Trim() -ne '6faf96b3014e0f86b5209e0dd47313daa99e5c2b') { throw 'Wrong baseline blob: tests/tst_KnownFile.cpp' }
+        if ((git rev-parse 'HEAD:tests/tst_BtLocateFiles.cpp').Trim() -ne 'da886426db7a25b27152141eda9de5b2674fff42') { throw 'Wrong baseline blob: tests/tst_BtLocateFiles.cpp' }
+        [IO.File]::WriteAllBytes((Join-Path $env:RUNNER_TEMP '364-fix.patch'),[Convert]::FromBase64String('ZGlmZiAtLWdpdCBhL3NyYy9idC9CdFNlc3Npb24uY3BwIGIvc3JjL2J0L0J0U2Vzc2lvbi5jcHAKaW5kZXggMWM3NWZlZi4uYjk0Nzk5YiAxMDA2NDQKLS0tIGEvc3JjL2J0L0J0U2Vzc2lvbi5jcHAKKysrIGIvc3JjL2J0L0J0U2Vzc2lvbi5jcHAKQEAgLTQxODQsNiArNDE4NCw4IEBAIHZvaWQgQnRTZXNzaW9uOjpkcmFpbkFsZXJ0cygpCiAgICAgICAgIH0gZWxzZSBpZiAobHQ6OmFsZXJ0X2Nhc3Q8bHQ6OnRvcnJlbnRfZGVsZXRlZF9hbGVydD4oYSkgfHwgbHQ6OmFsZXJ0X2Nhc3Q8bHQ6OnRvcnJlbnRfZGVsZXRlX2ZhaWxlZF9hbGVydD4oYSkpIHsKICAgICAgICAgICAgIGNvbnN0IGF1dG8qIGRlbCA9IGx0OjphbGVydF9jYXN0PGx0Ojp0b3JyZW50X2RlbGV0ZWRfYWxlcnQ+KGEpOwogICAgICAgICAgICAgY29uc3QgYXV0byogYmFkID0gbHQ6OmFsZXJ0X2Nhc3Q8bHQ6OnRvcnJlbnRfZGVsZXRlX2ZhaWxlZF9hbGVydD4oYSk7CisgICAgICAgICAgICBpZiAoYmFkKQorICAgICAgICAgICAgICAgIGxvZ0Vycm9yKFFTdHJpbmdMaXRlcmFsKCJCaXRUb3JyZW50OiBjb3VsZCBub3QgZGVsZXRlIHRvcnJlbnQgY29udGVudDogJTEiKS5hcmcobWVzc2FnZShiYWQpKSk7CiAgICAgICAgICAgICBjb25zdCBsdDo6aW5mb19oYXNoX3QmIGhhc2hlcyA9IGRlbCA/IGRlbC0+aW5mb19oYXNoZXMgOiBiYWQtPmluZm9faGFzaGVzOwogICAgICAgICAgICAgYXV0byBhZnRlciA9IGQtPmRlbGV0ZUFmdGVyLmV4dHJhY3QoZC0+cmVzb2x2ZUlkKGhhc2hlcykpOwogICAgICAgICAgICAgaWYgKGFmdGVyLmVtcHR5KCkgJiYgaGFzaGVzLmhhc192MigpKQpkaWZmIC0tZ2l0IGEvc3JjL2NvcmUvZmlsZXMvS25vd25GaWxlLmNwcCBiL3NyYy9jb3JlL2ZpbGVzL0tub3duRmlsZS5jcHAKaW5kZXggODNjZTc5Yi4uYzI3NGUzOCAxMDA2NDQKLS0tIGEvc3JjL2NvcmUvZmlsZXMvS25vd25GaWxlLmNwcAorKysgYi9zcmMvY29yZS9maWxlcy9Lbm93bkZpbGUuY3BwCkBAIC0yNSw2ICsyNSw3IEBACiAjaW5jbHVkZSAicHJvdG9jb2wvVGFnLmgiCiAjaW5jbHVkZSAidXRpbHMvRGlza0xvYWRMaW1pdGVyLmgiCiAjaW5jbHVkZSAidXRpbHMvUmVhZE9uY2VIaW50LmgiCisjaW5jbHVkZSAidXRpbHMvUGF0aFV0aWxzLmgiCiAjaW5jbHVkZSAidXRpbHMvTG9nLmgiCiAjaW5jbHVkZSAidXRpbHMvVGltZVV0aWxzLmgiCiAKQEAgLTE2MjQsNiArMTYyNSwxMiBAQCBib29sIEtub3duRmlsZTo6Y3JlYXRlRnJvbUZpbGUoY29uc3QgUVN0cmluZyYgZGlyZWN0b3J5LCBjb25zdCBRU3RyaW5nJiBmaWxlbmFtZQogICAgIGNvbnN0IGF1dG8gbGVuZ3RoID0gc3RhdGljX2Nhc3Q8dWludDY0PihmaWxlU2l6ZSgpKTsKIAogICAgIGlmIChsZW5ndGggPT0gMCkgeworICAgICAgICAvLyBBIFdpbmRvd3MgZGVsZXRlIG1heSBiZSBwZW5kaW5nIHVudGlsIHRoZSBoYXNoaW5nIGhhbmRsZSBpcyBjbG9zZWQuCisjaWZkZWYgUV9PU19XSU4KKyAgICAgICAgZmlsZS5jbG9zZSgpOworI2VuZGlmCisgICAgICAgIGlmIChjaGFuZ2VkV2hpbGVIYXNoZWQoKSkKKyAgICAgICAgICAgIHJldHVybiBmYWxzZTsKICAgICAgICAgLy8gRW1wdHkgZmlsZSDigJQgc2luZ2xlIG51bGwgaGFzaAogICAgICAgICB1aW50OCBudWxsSGFzaFsxNl17fTsKICAgICAgICAgTUQ0SGFzaGVyIGhhc2hlcjsKQEAgLTE3MDEsNiArMTcwOCwxMiBAQCBib29sIEtub3duRmlsZTo6Y3JlYXRlRnJvbUZpbGUoY29uc3QgUVN0cmluZyYgZGlyZWN0b3J5LCBjb25zdCBRU3RyaW5nJiBmaWxlbmFtZQogCiAgICAgLy8gU3RpbGwgYmVpbmcgd3JpdHRlbjogdGhlIGhhc2ggd291bGQgYmUgc3RvcmVkIHVuZGVyIGEgc2l6ZSBhbmQgZGF0ZSB0aGUgZmlsZSBubwogICAgIC8vIGxvbmdlciBoYXMuIFRoZSBjYWxsZXIgdHJpZXMgYWdhaW4gbGF0ZXIuCisjaWZkZWYgUV9PU19XSU4KKyAgICAvLyBUaGUgZmlsZSBtYXkgaGF2ZSBiZWVuIG1hcmtlZCBmb3IgZGVsZXRpb24gd2hpbGUgd2UgaGVsZCBpdCBvcGVuLiBDbG9zZQorICAgIC8vIGZpcnN0IHNvIGNoZWNraW5nIGl0cyBwYXRobmFtZSBhbHNvIHNlZXMgYSBjb21wbGV0ZWQgZGVmZXJyZWQgZGVsZXRpb24uCisgICAgLy8gUmVhZE9uY2VIaW50IGRvZXMgbm90IHVzZSB0aGUgZGVzY3JpcHRvciBvbiBXaW5kb3dzLgorICAgIGZpbGUuY2xvc2UoKTsKKyNlbmRpZgogICAgIGlmIChjaGFuZ2VkV2hpbGVIYXNoZWQoKSkKICAgICAgICAgcmV0dXJuIGZhbHNlOwogCkBAIC0xNzc0LDYgKzE3ODcsOSBAQCBib29sIEtub3duRmlsZTo6Y3JlYXRlRnJvbUZpbGVFZDNrT25seShjb25zdCBRU3RyaW5nJiBkaXJlY3RvcnksIGNvbnN0IFFTdHJpbmcmCiAgICAgICAgICAgICBwcm9ncmVzc0NhbGxiYWNrKGRvbmUpOwogICAgIH0KIAorI2lmZGVmIFFfT1NfV0lOCisgICAgZmlsZS5jbG9zZSgpOyAgIC8vIGFzIGluIGNyZWF0ZUZyb21GaWxlOiBjaGVjayB0aGUgcGF0aCBhZnRlciBwZW5kaW5nIGRlbGV0aW9uCisjZW5kaWYKICAgICBpZiAoY2hhbmdlZFdoaWxlSGFzaGVkKCkpCiAgICAgICAgIHJldHVybiBmYWxzZTsKICAgICBjb25zdCBRQnl0ZUFycmF5IHJvb3QgPSBzaWRlLT5yb290KCk7CkBAIC0yMTI3LDcgKzIxNDMsOSBAQCBib29sIEtub3duRmlsZTo6b3BlbkZvckhhc2hpbmcoUUZpbGUmIGZpbGUsIGNvbnN0IFFTdHJpbmcmIGRpcmVjdG9yeSwgY29uc3QgUVN0cgogICAgICAgICBEaXNrTG9hZExpbWl0ZXImIGRpc2tMb2FkID0gRGlza0xvYWRMaW1pdGVyOjp0aGlzVGhyZWFkKCk7CiAgICAgICAgIGRpc2tMb2FkLnNldEZpbGUoZGlyZWN0b3J5KTsgICAvLyB0aGUgdm9sdW1lJ3MgYnVkZ2V0LCB3aXRoIGVkM2sncyBoYXNoaW5nCiAgICAgICAgIGNvbnN0IERpc2tMb2FkTGltaXRlcjo6UmVhZCB0aW1lZChkaXNrTG9hZCk7Ci0gICAgICAgIGlmICghZmlsZS5vcGVuKFFJT0RldmljZTo6UmVhZE9ubHkpKSB7CisgICAgICAgIC8vIEEgdG9ycmVudCBjYW4gYmUgcmVtb3ZlZCB3aGlsZSBpdHMgY29tcGxldGVkIGZpbGVzIGFyZSBiZWluZyBoYXNoZWQKKyAgICAgICAgLy8gZm9yIHRoZSBzaGFyZWQtZmlsZSBsaXN0LiBEbyBub3QgZGVueSBkZWxldGlvbiBvbiBXaW5kb3dzL1NNQiAoIzM2NCkuCisgICAgICAgIGlmICghb3BlblJlYWRTaGFyZWQoZmlsZSwgdHJ1ZSkpIHsKICAgICAgICAgICAgIGxvZ0Vycm9yKFFTdHJpbmdMaXRlcmFsKCJLbm93bkZpbGU6IGNhbm5vdCBvcGVuICclMScgZm9yIGhhc2hpbmciKS5hcmcoZnVsbFBhdGgpKTsKICAgICAgICAgICAgIHJldHVybiBmYWxzZTsKICAgICAgICAgfQpAQCAtMjE1Myw3ICsyMTcxLDcgQEAgYm9vbCBLbm93bkZpbGU6Om9wZW5Gb3JIYXNoaW5nKFFGaWxlJiBmaWxlLCBjb25zdCBRU3RyaW5nJiBkaXJlY3RvcnksIGNvbnN0IFFTdHIKIGJvb2wgS25vd25GaWxlOjpjaGFuZ2VkV2hpbGVIYXNoZWQoKSBjb25zdAogewogICAgIGNvbnN0IFFGaWxlSW5mbyBmaShmaWxlUGF0aCgpKTsKLSAgICBpZiAoc3RhdGljX2Nhc3Q8dWludDY0PihmaS5zaXplKCkpID09IHN0YXRpY19jYXN0PHVpbnQ2ND4oZmlsZVNpemUoKSkKKyAgICBpZiAoZmkuaXNGaWxlKCkgJiYgc3RhdGljX2Nhc3Q8dWludDY0PihmaS5zaXplKCkpID09IHN0YXRpY19jYXN0PHVpbnQ2ND4oZmlsZVNpemUoKSkKICAgICAgICAgJiYgc3RhdGljX2Nhc3Q8dGltZV90PihmaS5sYXN0TW9kaWZpZWQoKS50b1NlY3NTaW5jZUVwb2NoKCkpID09IHV0Y0ZpbGVEYXRlKCkpCiAgICAgICAgIHJldHVybiBmYWxzZTsKICAgICBsb2dTaGFyZWRWZXJib3NlKFFTdHJpbmdMaXRlcmFsKCJGaWxlIGNoYW5nZWQgd2hpbGUgaXQgd2FzIGhhc2hlZDogJTEiKS5hcmcoZmlsZVBhdGgoKSkpOwo='))
+        if ((Get-FileHash (Join-Path $env:RUNNER_TEMP '364-fix.patch') -Algorithm SHA256).Hash -ne 'D3AFBCB09F86F54505A5F887B5F52E705EB235EC2F812201E793DDAAB089E0D2') { throw 'Patch checksum mismatch' }
+        [IO.File]::WriteAllBytes((Join-Path $env:RUNNER_TEMP '364-test.patch'),[Convert]::FromBase64String('ZGlmZiAtLWdpdCBhL3Rlc3RzL3RzdF9CdExvY2F0ZUZpbGVzLmNwcCBiL3Rlc3RzL3RzdF9CdExvY2F0ZUZpbGVzLmNwcAppbmRleCBkYTg4NjQyLi44MTUzZTFhIDEwMDY0NAotLS0gYS90ZXN0cy90c3RfQnRMb2NhdGVGaWxlcy5jcHAKKysrIGIvdGVzdHMvdHN0X0J0TG9jYXRlRmlsZXMuY3BwCkBAIC0zLDYgKzMsNyBAQAogLy8vIHBsYWNlOyB0aGUgb3JpZ2luYWxzIHN1cnZpdmUgYSByZW1vdmUgd2l0aCBmaWxlcy4KIAogI2luY2x1ZGUgIkJ0U2Vzc2lvbi5oIgorI2luY2x1ZGUgImZpbGVzL0tub3duRmlsZS5oIgogI2luY2x1ZGUgInNlc3Npb24vQnRMb2NhdGVGaWxlcy5oIgogI2luY2x1ZGUgInNlc3Npb24vQnRTdG9yYWdlQ2hlY2suaCIKIApAQCAtMTU1LDYgKzE1Niw4IEBAIHByaXZhdGUgc2xvdHM6CiAgICAgdm9pZCBjb3BpZXNQcm92ZWRQaWVjZXNPZkFuVW5wcm92YWJsZUZpbGUoKTsKICAgICB2b2lkIHJlbW92ZVdpdGhGaWxlc0tlZXBzVGhlT3JpZ2luYWwoKTsKICAgICB2b2lkIHJlbW92ZVdpdGhGaWxlc1doaWxlTGlua2luZ0tlZXBzVGhlT3JpZ2luYWwoKTsKKyAgICB2b2lkIHJlbW92ZVdoaWxlQmVpbmdJbmRleGVkX2RhdGEoKTsKKyAgICB2b2lkIHJlbW92ZVdoaWxlQmVpbmdJbmRleGVkKCk7CiAgICAgdm9pZCBsaW5rU3Vydml2ZXNBUmVzdGFydCgpOwogICAgIHZvaWQgaGVsZFdoaWxlU2F2ZUZvbGRlckdvbmUoKTsKICAgICB2b2lkIHN0b3BCZWZvcmVTYXZlRm9sZGVyUHJvYmUoKTsKQEAgLTM3MSw2ICszNzQsNjQgQEAgdm9pZCB0c3RfQnRMb2NhdGVGaWxlczo6cmVtb3ZlV2l0aEZpbGVzV2hpbGVMaW5raW5nS2VlcHNUaGVPcmlnaW5hbCgpCiAgICAgUUNPTVBBUkUoZ2V0KG9yaWdpbmFsKSwgYSk7CiB9CiAKK3ZvaWQgdHN0X0J0TG9jYXRlRmlsZXM6OnJlbW92ZVdoaWxlQmVpbmdJbmRleGVkX2RhdGEoKQoreworICAgIFFUZXN0OjphZGRDb2x1bW48UVN0cmluZz4oInJvb3QiKTsKKyAgICBRVGVzdDo6YWRkQ29sdW1uPGJvb2w+KCJkZWxldGVGaWxlcyIpOworICAgIFFUZXN0OjpuZXdSb3coImxvY2FsLWtlZXAiKSA8PCBRRGlyOjp0ZW1wUGF0aCgpIDw8IGZhbHNlOworICAgIFFUZXN0OjpuZXdSb3coImxvY2FsLWRlbGV0ZSIpIDw8IFFEaXI6OnRlbXBQYXRoKCkgPDwgdHJ1ZTsKKyNpZmRlZiBRX09TX1dJTgorICAgIGNvbnN0IFFTdHJpbmcgdW5jID0gcUVudmlyb25tZW50VmFyaWFibGUoIkVNVUxFX1RFU1RfVU5DX1JPT1QiKTsKKyAgICBpZiAoIXVuYy5pc0VtcHR5KCkpIHsKKyAgICAgICAgUVRlc3Q6Om5ld1JvdygidW5jLWtlZXAiKSA8PCB1bmMgPDwgZmFsc2U7CisgICAgICAgIFFUZXN0OjpuZXdSb3coInVuYy1kZWxldGUiKSA8PCB1bmMgPDwgdHJ1ZTsKKyAgICB9CisjZW5kaWYKK30KKwordm9pZCB0c3RfQnRMb2NhdGVGaWxlczo6cmVtb3ZlV2hpbGVCZWluZ0luZGV4ZWQoKQoreworICAgIFFGRVRDSChRU3RyaW5nLCByb290KTsKKyAgICBRRkVUQ0goYm9vbCwgZGVsZXRlRmlsZXMpOworICAgIFFUZW1wb3JhcnlEaXIgc291cmNlOworICAgIFFUZW1wb3JhcnlEaXIgc2F2ZShRRGlyKHJvb3QpLmZpbGVQYXRoKFFTdHJpbmdMaXRlcmFsKCJlbXVsZS1idC1kZWxldGUtWFhYWFhYIikpKTsKKyAgICBRVkVSSUZZKHNvdXJjZS5pc1ZhbGlkKCkpOworICAgIFFWRVJJRlkoc2F2ZS5pc1ZhbGlkKCkpOworICAgIGNvbnN0IFFTdHJpbmcgbmFtZSA9IFFTdHJpbmdMaXRlcmFsKCJwYXlsb2FkLmJpbiIpOworICAgIGNvbnN0IGF1dG8gcGF5bG9hZCA9IG5vaXNlKGtQaWVjZSAqIDQsIDg2Nyk7CisgICAgcHV0KHNvdXJjZS5maWxlUGF0aChuYW1lKSwgcGF5bG9hZCk7CisgICAgY29uc3QgUUJ5dGVBcnJheSBieXRlcyA9IG1ha2VUb3JyZW50KHNvdXJjZS5maWxlUGF0aChuYW1lKSwgc291cmNlLnBhdGgoKSwgbHQ6OmNyZWF0ZV90b3JyZW50Ojp2MV9vbmx5KTsKKyAgICBjb25zdCBRU3RyaW5nIG93biA9IHNhdmUuZmlsZVBhdGgobmFtZSk7CisgICAgY29uc3QgUVN0cmluZyB1bnJlbGF0ZWQgPSBzYXZlLmZpbGVQYXRoKFFTdHJpbmdMaXRlcmFsKCJ1bnJlbGF0ZWQuYmluIikpOworICAgIHB1dChvd24sIHBheWxvYWQpOworICAgIHB1dCh1bnJlbGF0ZWQsIFFCeXRlQXJyYXkoImtlZXAiKSk7CisKKyAgICBCdFNlc3Npb24gc2Vzc2lvbjsKKyAgICBzZXNzaW9uLnN0YXJ0KHNlc3Npb25TZXR0aW5ncyhzb3VyY2UuZmlsZVBhdGgoUVN0cmluZ0xpdGVyYWwoInN0YXRlIikpLCBzYXZlLnBhdGgoKSkpOworICAgIGNvbnN0IEJ0QWRkUmVzdWx0IGFkZGVkID0gc2Vzc2lvbi5hZGRUb3JyZW50RmlsZShieXRlcywgc2F2ZS5wYXRoKCkpOworICAgIFFDT01QQVJFKGFkZGVkLm91dGNvbWUsIEJ0QWRkT3V0Y29tZTo6QWRkZWQpOworICAgIFFUUllfVkVSSUZZX1dJVEhfVElNRU9VVChjaGVja2VkKHNlc3Npb24sIGFkZGVkLmlkKSAmJiBzZXNzaW9uLnRvcnJlbnQoYWRkZWQuaWQpLT5wcm9ncmVzcyA+PSAxLjAsIGtUaW1lb3V0TXMpOworCisgICAgYm9vbCBhc2tlZCA9IGZhbHNlOworICAgIGJvb2wgcmVtb3ZlZCA9IGZhbHNlOworICAgIGVNdWxlOjpLbm93bkZpbGUgaW5kZXhlZDsKKyAgICBjb25zdCBib29sIGhhc2hlZCA9IGluZGV4ZWQuY3JlYXRlRnJvbUZpbGUoc2F2ZS5wYXRoKCksIG5hbWUsIFsmXShlTXVsZTo6dWludDY0KSB7CisgICAgICAgIGlmICghYXNrZWQpIHsKKyAgICAgICAgICAgIGFza2VkID0gdHJ1ZTsKKyAgICAgICAgICAgIHJlbW92ZWQgPSBzZXNzaW9uLnJlbW92ZShhZGRlZC5pZCwgZGVsZXRlRmlsZXMpOworICAgICAgICAgICAgLy8gV2FpdCBmb3IgbGlidG9ycmVudCdzIGRpc2sgam9icyB3aGlsZSB0aGUgYWN0dWFsIGhhc2hpbmcgcmVhZGVyIGlzCisgICAgICAgICAgICAvLyBzdGlsbCBvcGVuLCBub3QgZm9yIGEgdGltaW5nLWRlcGVuZGVudCBzbGVlcCBvbiB0aGlzIHRocmVhZC4KKyAgICAgICAgICAgIHNlc3Npb24uc3RvcCgpOworICAgICAgICB9CisgICAgfSk7CisgICAgUVZFUklGWShhc2tlZCk7CisgICAgUVZFUklGWShyZW1vdmVkKTsKKyAgICBRQ09NUEFSRShRRmlsZUluZm86OmV4aXN0cyhvd24pLCAhZGVsZXRlRmlsZXMpOworICAgIFFDT01QQVJFKGhhc2hlZCwgIWRlbGV0ZUZpbGVzKTsKKyAgICBRQ09NUEFSRShnZXQodW5yZWxhdGVkKSwgUUJ5dGVBcnJheSgia2VlcCIpKTsKKyAgICBRQ09NUEFSRShnZXQoc291cmNlLmZpbGVQYXRoKG5hbWUpKSwgcGF5bG9hZCk7Cit9CisKIHZvaWQgdHN0X0J0TG9jYXRlRmlsZXM6OmxpbmtTdXJ2aXZlc0FSZXN0YXJ0KCkKIHsKICAgICBRVGVtcG9yYXJ5RGlyIGRpcjsKZGlmZiAtLWdpdCBhL3Rlc3RzL3RzdF9Lbm93bkZpbGUuY3BwIGIvdGVzdHMvdHN0X0tub3duRmlsZS5jcHAKaW5kZXggNmZhZjk2Yi4uZjM4NTU5YiAxMDA2NDQKLS0tIGEvdGVzdHMvdHN0X0tub3duRmlsZS5jcHAKKysrIGIvdGVzdHMvdHN0X0tub3duRmlsZS5jcHAKQEAgLTIxMSw2ICsyMTEsOCBAQCBwcml2YXRlIHNsb3RzOgogICAgIHZvaWQgY3JlYXRlRnJvbUZpbGVfcGFydEJvdW5kYXJ5QWRkc1RoZUVtcHR5UGFydEhhc2goKTsKICAgICB2b2lkIGNyZWF0ZUZyb21GaWxlX25vbkV4aXN0ZW50KCk7CiAgICAgdm9pZCBjcmVhdGVGcm9tRmlsZV9zdG9wc1doZW5DYW5jZWxsZWQoKTsKKyAgICB2b2lkIGNyZWF0ZUZyb21GaWxlX2FsbG93c0RlbGV0aW9uV2hpbGVIYXNoaW5nX2RhdGEoKTsKKyAgICB2b2lkIGNyZWF0ZUZyb21GaWxlX2FsbG93c0RlbGV0aW9uV2hpbGVIYXNoaW5nKCk7CiAgICAgdm9pZCBjcmVhdGVGcm9tRmlsZV9haWNoT25JdHNPd25UaHJlYWRNYXRjaGVzSW5saW5lX2RhdGEoKTsKICAgICB2b2lkIGNyZWF0ZUZyb21GaWxlX2FpY2hPbkl0c093blRocmVhZE1hdGNoZXNJbmxpbmUoKTsKICAgICB2b2lkIGNyZWF0ZUZyb21GaWxlX3NldHNEYXRlKCk7CkBAIC0xMDEzLDYgKzEwMTUsNTQgQEAgdm9pZCB0c3RfS25vd25GaWxlOjpjcmVhdGVGcm9tRmlsZV9zdG9wc1doZW5DYW5jZWxsZWQoKQogICAgIFFWRVJJRlkoYWZ0ZXIuY3JlYXRlRnJvbUZpbGUoZGlyLnBhdGgoKSwgbmFtZSwge30sIG51bGxwdHIsIG51bGxwdHIsICZjYW5jZWwpKTsKIH0KIAordm9pZCB0c3RfS25vd25GaWxlOjpjcmVhdGVGcm9tRmlsZV9hbGxvd3NEZWxldGlvbldoaWxlSGFzaGluZ19kYXRhKCkKK3sKKyAgICBRVGVzdDo6YWRkQ29sdW1uPFFTdHJpbmc+KCJyb290Iik7CisgICAgUVRlc3Q6Om5ld1JvdygibG9jYWwiKSA8PCBRRGlyOjp0ZW1wUGF0aCgpOworI2lmZGVmIFFfT1NfV0lOCisgICAgLy8gT3B0aW9uYWwgcmVhbCBTTUIgdGVzdCBvbiB0aGUgcnVubmVyOyBuZXZlciBhIHVzZXIncyBkb3dubG9hZCBmb2xkZXIuCisgICAgY29uc3QgUVN0cmluZyB1bmMgPSBxRW52aXJvbm1lbnRWYXJpYWJsZSgiRU1VTEVfVEVTVF9VTkNfUk9PVCIpOworICAgIGlmICghdW5jLmlzRW1wdHkoKSkKKyAgICAgICAgUVRlc3Q6Om5ld1JvdygidW5jIikgPDwgdW5jOworI2VuZGlmCit9CisKK3ZvaWQgdHN0X0tub3duRmlsZTo6Y3JlYXRlRnJvbUZpbGVfYWxsb3dzRGVsZXRpb25XaGlsZUhhc2hpbmcoKQoreworICAgIFFGRVRDSChRU3RyaW5nLCByb290KTsKKyAgICBRVGVtcG9yYXJ5RGlyIGRpcihRRGlyKHJvb3QpLmZpbGVQYXRoKFFTdHJpbmdMaXRlcmFsKCJlbXVsZS1oYXNoLWRlbGV0ZS1YWFhYWFgiKSkpOworICAgIFFWRVJJRlkoZGlyLmlzVmFsaWQoKSk7CisgICAgY29uc3QgUVN0cmluZyBuYW1lID0gUVN0cmluZ0xpdGVyYWwoInBheWxvYWQuYmluIik7CisgICAgY29uc3QgUVN0cmluZyBwYXRoID0gZGlyLmZpbGVQYXRoKG5hbWUpOworICAgIHsKKyAgICAgICAgUUZpbGUgZmlsZShwYXRoKTsKKyAgICAgICAgUVZFUklGWShmaWxlLm9wZW4oUUlPRGV2aWNlOjpXcml0ZU9ubHkpKTsKKyAgICAgICAgUUNPTVBBUkUoZmlsZS53cml0ZShRQnl0ZUFycmF5KDEwMDAwLCAnUCcpKSwgcWludDY0ezEwMDAwfSk7CisgICAgfQorICAgIGNvbnN0IFFTdHJpbmcgdW5yZWxhdGVkUGF0aCA9IGRpci5maWxlUGF0aChRU3RyaW5nTGl0ZXJhbCgidW5yZWxhdGVkLmJpbiIpKTsKKyAgICB7CisgICAgICAgIFFGaWxlIGZpbGUodW5yZWxhdGVkUGF0aCk7CisgICAgICAgIFFWRVJJRlkoZmlsZS5vcGVuKFFJT0RldmljZTo6V3JpdGVPbmx5KSk7CisgICAgICAgIFFDT01QQVJFKGZpbGUud3JpdGUoImtlZXAiKSwgcWludDY0ezR9KTsKKyAgICB9CisgICAgYm9vbCBhdHRlbXB0ZWQgPSBmYWxzZTsKKyAgICBib29sIHJlbW92ZWQgPSBmYWxzZTsKKyAgICBLbm93bkZpbGUga2Y7CisgICAgY29uc3QgYm9vbCBoYXNoZWQgPSBrZi5jcmVhdGVGcm9tRmlsZShkaXIucGF0aCgpLCBuYW1lLCBbJl0odWludDY0KSB7CisgICAgICAgIGlmICghYXR0ZW1wdGVkKSB7CisgICAgICAgICAgICBhdHRlbXB0ZWQgPSB0cnVlOworICAgICAgICAgICAgcmVtb3ZlZCA9IFFGaWxlOjpyZW1vdmUocGF0aCk7ICAgLy8gdGhlIGFjdHVhbCBoYXNoIHJlYWRlciBpcyBzdGlsbCBvcGVuCisgICAgICAgIH0KKyAgICB9KTsKKyAgICBRVkVSSUZZKGF0dGVtcHRlZCk7CisgICAgUVZFUklGWTIocmVtb3ZlZCwgImhhc2hpbmcgbXVzdCBub3QgcHJldmVudCBhbiBleHBsaWNpdCBkZWxldGlvbiIpOworICAgIFFWRVJJRlkoIWhhc2hlZCk7ICAgLy8gYSBkZWxldGVkIGZpbGUgbXVzdCBub3QgYmUgYWRkZWQgYXMgYSBuZXcga25vd24gZmlsZQorICAgIFFWRVJJRlkoIVFGaWxlSW5mbzo6ZXhpc3RzKHBhdGgpKTsKKyAgICBRRmlsZSB1bnJlbGF0ZWQodW5yZWxhdGVkUGF0aCk7CisgICAgUVZFUklGWSh1bnJlbGF0ZWQub3BlbihRSU9EZXZpY2U6OlJlYWRPbmx5KSk7CisgICAgUUNPTVBBUkUodW5yZWxhdGVkLnJlYWRBbGwoKSwgUUJ5dGVBcnJheSgia2VlcCIpKTsKK30KKwogdm9pZCB0c3RfS25vd25GaWxlOjpjcmVhdGVGcm9tRmlsZV9ub25FeGlzdGVudCgpCiB7CiAgICAgS25vd25GaWxlIGtmOwo='))
+        if ((Get-FileHash (Join-Path $env:RUNNER_TEMP '364-test.patch') -Algorithm SHA256).Hash -ne '3890901EA7495DC8F0C346193F3E63BFEA8EDCBCAF7D734F624106E1A9FC653B') { throw 'Patch checksum mismatch' }
+        git apply --check (Join-Path $env:RUNNER_TEMP '364-test.patch')
+        if ($LASTEXITCODE -ne 0) { throw 'Test patch no longer applies' }
+        git apply (Join-Path $env:RUNNER_TEMP '364-test.patch')
+        if ($LASTEXITCODE -ne 0) { throw 'Could not add regression tests' }
+        if ((git hash-object 'tests/tst_KnownFile.cpp').Trim() -ne 'f38559b1e812b4ee01f0d47b495741454d651de5') { throw 'Wrong test blob' }
+        if ((git hash-object 'tests/tst_BtLocateFiles.cpp').Trim() -ne '8153e1af94518e7bcd3ab27df3d2f53495f8521c') { throw 'Wrong test blob' }
+    - name: Install Qt 6
+      shell: pwsh
+      run: |
+        pip install aqtinstall
+        $qtDir = "D:\Qt"
+
+        Write-Host "=== Available modules for 6.12.1 win64_msvc2022_64 ==="
+        aqt list-qt windows desktop --modules 6.12.1 win64_msvc2022_64
+
+        Write-Host "=== Installing Qt base + modules ==="
+        # scripts/aqt-win.py: aqt 3.3.0 misses Qt's per-arch Windows repo folders
+        # py7zr's parallel workers race on the shared sbom/ dir ("Bad7zFile:
+        # Specified path is bad") -> extract with 7z.exe, retry from scratch
+        $aqtArgs = @("install-qt", "windows", "desktop", "6.12.1", "win64_msvc2022_64",
+                     "-m", "qthttpserver", "qtwebsockets", "qtmultimedia", "qtgrpc",
+                     "-O", $qtDir, "--base", "https://ftp.fau.de/qtproject/")
+        if (Get-Command 7z -ErrorAction SilentlyContinue) { $aqtArgs += @("--external", "7z") }
+        for ($try = 1; $try -le 3; $try++) {
+          # parallel 7z.exe runs race on creating the shared output dir
+          # ("Cannot create output directory") -> create it up front
+          New-Item -ItemType Directory -Force "$qtDir\6.12.1\msvc2022_64" | Out-Null
+          python scripts/aqt-win.py @aqtArgs
+          if ($LASTEXITCODE -eq 0) { break }
+          if ($try -eq 3) { Write-Host "ERROR: aqt install-qt failed 3 times" -ForegroundColor Red; exit 1 }
+          Write-Host "aqt failed (exit $LASTEXITCODE), retry $try/2"
+          Remove-Item -Recurse -Force $qtDir -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 10
+        }
+
+        $root = "$qtDir\6.12.1\msvc2022_64"
+        echo "QT_ROOT_DIR=$root" >> $env:GITHUB_ENV
+        echo "CMAKE_PREFIX_PATH=$root" >> $env:GITHUB_ENV
+        echo "$root\bin" >> $env:GITHUB_PATH
+
+        # qtgrpc ships QtProtobuf + qtprotobufgen (enodemeta messages)
+        if (-not (Test-Path "$root\lib\cmake\Qt6ProtobufTools")) {
+          Write-Host "ERROR: Qt6ProtobufTools NOT found" -ForegroundColor Red
+          exit 1
+        }
+
+        Write-Host "=== Verifying Qt6WebSockets ==="
+        if (Test-Path "$root\lib\cmake\Qt6WebSockets") {
+          Write-Host "OK: Qt6WebSockets found"
+        } else {
+          Write-Host "WARN: Qt6WebSockets NOT found, listing cmake dir:"
+          Get-ChildItem "$root\lib\cmake" -Directory | Select-Object Name
+        }
+    - name: Install dependencies (vcpkg)
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Write-Host "vcpkg registry HEAD: $(git -C $env:VCPKG_INSTALLATION_ROOT rev-parse --short HEAD)"
+
+        # src\vcpkg.json pins builtin-baseline; the runner's clone must contain
+        # that commit or version resolution fails with a confusing message.
+        $baseline = (Get-Content src\vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+        git -C $env:VCPKG_INSTALLATION_ROOT cat-file -e "$baseline^{commit}" 2>$null
+        if ($LASTEXITCODE -ne 0) {
+          Write-Host "Baseline $baseline not in the runner's vcpkg clone -- fetching."
+          git -C $env:VCPKG_INSTALLATION_ROOT fetch --depth=1 origin $baseline
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch vcpkg baseline $baseline" }
+        }
+
+        # Manifest mode, so libarchive/yaml-cpp/miniupnpc come from vcpkg rather
+        # than being cloned and rebuilt by FetchContent at configure time.  The
+        # manifest lives in src\, not the CMake source root, hence
+        # --x-manifest-root.  --x-install-root must match the VCPKG_INSTALLED_DIR
+        # passed to cmake below and the path Resolve-VcpkgBinDir searches.
+        #
+        # Kept as its own step rather than letting the toolchain auto-install
+        # during project(): that would fold the whole dependency build into the
+        # Configure step's wall clock and surface port failures as CMake errors.
+        vcpkg install `
+          --x-manifest-root=src `
+          --x-install-root="$PWD\build\vcpkg_installed" `
+          --triplet $env:VCPKG_TARGET_TRIPLET `
+          --clean-after-build
+        if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed ($LASTEXITCODE)" }
+
+        Get-ChildItem "$PWD\build\vcpkg_installed\$env:VCPKG_TARGET_TRIPLET\bin" -Filter *.dll |
+          ForEach-Object { Write-Host "  installed: $($_.Name)" }
+    - name: Install protoc
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $ver = '36.2'
+        $sha = 'F0C128DC0D8492ECEECE83BB459A4C0E316764B929FFBF1AA416357FD644EDD3'
+        $name = "protoc-$ver-win64.zip"
+        $zip = "$env:RUNNER_TEMP\$name"
+        $dir = "$env:RUNNER_TEMP\protoc"
+        curl -fsSL --retry 8 --retry-delay 15 --retry-all-errors -o $zip "https://github.com/protocolbuffers/protobuf/releases/download/v$ver/$name"
+        if ($LASTEXITCODE -ne 0) { throw "protoc download failed ($LASTEXITCODE)" }
+        if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $sha) { throw "protoc $ver checksum mismatch" }
+        7z x -y "-o$dir" $zip | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "7z failed ($LASTEXITCODE)" }
+        echo "$dir\bin" >> $env:GITHUB_PATH
+        & "$dir\bin\protoc.exe" --version
+        if ($LASTEXITCODE -ne 0) { throw "protoc does not run ($LASTEXITCODE)" }
+    - name: Set up MSVC
+      uses: ilammy/msvc-dev-cmd@v1
+    - name: Configure and compile actual eMuleQt test targets
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+          -DEMULE_RELEASE_DEBUG_INFO=OFF `
+          -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake" `
+          -DVCPKG_MANIFEST_MODE=ON -DVCPKG_MANIFEST_DIR="$PWD\src" -DVCPKG_MANIFEST_INSTALL=OFF `
+          -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TARGET_TRIPLET" -DVCPKG_INSTALLED_DIR="$PWD\build\vcpkg_installed" `
+          -DEMULE_BITTORRENT=ON -DEMULE_BUILD_TESTS=ON -DEMULE_LOCAL_OCR=OFF `
+          -DEMULE_SEED_FROM_SOURCE_TREE=OFF -DEMULE_ED3K=OFF -DEMULE_HOSTER_UPLOAD=OFF
+        if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+        "$PWD\build\vcpkg_installed\$env:VCPKG_TARGET_TRIPLET\bin" >> $env:GITHUB_PATH
+        cmake --build build --config Release --target tst_KnownFile tst_BtLocateFiles --parallel 3
+        if ($LASTEXITCODE -ne 0) { throw 'Baseline compile failed' }
+    - name: Create unique synthetic loopback UNC fixture
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $root = Join-Path ([IO.Path]::GetTempPath()) "emule364-fixture-$env:GITHUB_RUN_ID"
+        if ($root -notmatch '^[A-Za-z]:\\' -or (Test-Path -LiteralPath $root)) { throw 'Invalid fixture root' }
+        $drive = $root.Substring(0,1)
+        $shareName = ('{0}$' -f $drive)
+        $share = Get-SmbShare -Name $shareName -ErrorAction Stop
+        if ($share.Path.TrimEnd('\') -ne ($drive+':')) { throw 'Existing local admin share unavailable' }
+        New-Item -ItemType Directory -Path $root | Out-Null
+        $unc = ('//localhost/{0}/{1}' -f $shareName,$root.Substring(3).Replace('\','/'))
+        if (-not (Test-Path -LiteralPath ($unc.Replace('/','\')) -PathType Container)) { throw 'Existing UNC unavailable; no share will be created' }
+        "EMULE_TEST_UNC_ROOT=$unc" >> $env:GITHUB_ENV
+        "QT_QPA_PLATFORM=offscreen" >> $env:GITHUB_ENV
+        Write-Host 'Local and real loopback SMB test paths ready; no share/firewall changes.'
+    - name: Reproduce the two actual failure paths before the fix
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $false
+        function TestExe($name) {
+          $files=@(Get-ChildItem -LiteralPath build -Recurse -Filter ($name+'.exe') -File)
+          if ($files.Count -ne 1) { throw "Could not identify $name" }
+          return $files[0].FullName
+        }
+        $k=TestExe 'tst_KnownFile'; $b=TestExe 'tst_BtLocateFiles'
+        $log=Join-Path $env:RUNNER_TEMP '364-before-known.txt'
+        & $k createFromFile_allowsDeletionWhileHashing -o "$log,txt"
+        $code=$LASTEXITCODE; $txt=Get-Content -LiteralPath $log -Raw; Write-Host $txt
+        if ($code -eq 0 -or ([regex]::Matches($txt,'FAIL!').Count -ne 2) -or $txt -notmatch 'createFromFile_allowsDeletionWhileHashing\(local\).*hashing must not prevent' -or $txt -notmatch 'createFromFile_allowsDeletionWhileHashing\(unc\).*hashing must not prevent') { throw 'Expected exact local and UNC lock reproduction not established' }
+        $log=Join-Path $env:RUNNER_TEMP '364-before-bt.txt'
+        & $b removeWhileBeingIndexed -o "$log,txt"
+        $code=$LASTEXITCODE; $txt=Get-Content -LiteralPath $log -Raw; Write-Host $txt
+        if ($code -eq 0 -or ([regex]::Matches($txt,'FAIL!').Count -ne 2) -or $txt -notmatch 'FAIL!.*removeWhileBeingIndexed\(local-delete\)' -or $txt -notmatch 'FAIL!.*removeWhileBeingIndexed\(unc-delete\)' -or $txt -notmatch 'PASS.*removeWhileBeingIndexed\(local-keep\)' -or $txt -notmatch 'PASS.*removeWhileBeingIndexed\(unc-keep\)') { throw 'Expected torrent removal reproduction not established' }
+        Write-Host 'BASELINE_LOCK_AND_TORRENT_DELETE_REPRODUCED'
+    - name: Compile actual patch with exact blobs
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        git apply --check (Join-Path $env:RUNNER_TEMP '364-fix.patch')
+        if ($LASTEXITCODE -ne 0) { throw 'Fix patch no longer applies' }
+        git apply (Join-Path $env:RUNNER_TEMP '364-fix.patch')
+        if ($LASTEXITCODE -ne 0) { throw 'Fix not applied' }
+        if ((git hash-object 'src/core/files/KnownFile.cpp').Trim() -ne 'c274e388705e018905bf32c11df3e235acf2a2a6') { throw 'Wrong patched blob: src/core/files/KnownFile.cpp' }
+        if ((git hash-object 'src/bt/BtSession.cpp').Trim() -ne 'b94799b99f6ac050f85c4cbd6a3b89c596253eee') { throw 'Wrong patched blob: src/bt/BtSession.cpp' }
+        if ((git hash-object 'tests/tst_KnownFile.cpp').Trim() -ne 'f38559b1e812b4ee01f0d47b495741454d651de5') { throw 'Wrong patched blob: tests/tst_KnownFile.cpp' }
+        if ((git hash-object 'tests/tst_BtLocateFiles.cpp').Trim() -ne '8153e1af94518e7bcd3ab27df3d2f53495f8521c') { throw 'Wrong patched blob: tests/tst_BtLocateFiles.cpp' }
+        cmake --build build --config Release --target tst_KnownFile tst_BtLocateFiles --parallel 3
+        if ($LASTEXITCODE -ne 0) { throw 'Patched compile failed' }
+    - name: Run local and UNC regressions against the real patched code
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $PSNativeCommandUseErrorActionPreference = $false
+        function TestExe($name) {
+          $files=@(Get-ChildItem -LiteralPath build -Recurse -Filter ($name+'.exe') -File)
+          if ($files.Count -ne 1) { throw "Could not identify $name" }
+          return $files[0].FullName
+        }
+        $k=TestExe 'tst_KnownFile'; $b=TestExe 'tst_BtLocateFiles'
+        $log=Join-Path $env:RUNNER_TEMP '364-after-known.txt'
+        & $k createFromFile_allowsDeletionWhileHashing createFromFile_smallFile createFromFile_zeroFile createFromFile_setsDate createFromFile_refusesAFileThatChangedSinceTheScan createFromFile_progressCallback createFromFile_stopsWhenCancelled -o "$log,txt"
+        $code=$LASTEXITCODE; $txt=Get-Content -LiteralPath $log -Raw; Write-Host $txt
+        if ($code -ne 0 -or $txt -match 'FAIL!|SKIP' -or $txt -notmatch 'PASS.*createFromFile_allowsDeletionWhileHashing\(local\)' -or $txt -notmatch 'PASS.*createFromFile_allowsDeletionWhileHashing\(unc\)') { throw 'Patched hashing tests failed' }
+        $log=Join-Path $env:RUNNER_TEMP '364-after-bt.txt'
+        & $b removeWhileBeingIndexed removeWithFilesKeepsTheOriginal removeWithFilesWhileLinkingKeepsTheOriginal -o "$log,txt"
+        $code=$LASTEXITCODE; $txt=Get-Content -LiteralPath $log -Raw; Write-Host $txt
+        if ($code -ne 0 -or $txt -match 'FAIL!|SKIP') { throw 'Patched torrent tests failed' }
+        foreach ($row in @('local-keep','local-delete','unc-keep','unc-delete')) { if ($txt -notmatch ('PASS.*removeWhileBeingIndexed\('+$row+'\)')) { throw "Missing row $row" } }
+        Write-Host 'PATCH_NATIVE_HASH_AND_TORRENT_DELETE_PASS'
