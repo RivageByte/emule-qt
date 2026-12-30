@@ -24,7 +24,7 @@ jobs:
       shell: pwsh
       run: |
         $ErrorActionPreference = 'Stop'
-        if ((git rev-parse HEAD^).Trim() -ne '052c70691ae02259bfed1d5d6ba0805919bbb477') { throw 'Unexpected CI branch base' }
+        if ((git rev-parse HEAD^).Trim() -ne '0895e817ff93d0cd5ff787e4f04d80669b62d44c') { throw 'Unexpected CI branch base' }
         $paths = @(git diff --name-only HEAD^ HEAD)
         if ($LASTEXITCODE -ne 0 -or $paths.Count -ne 1 -or $paths[0] -ne '.github/workflows/verify-364-win-delete-once.yml') { throw 'Unexpected trigger commit' }
         git fetch --no-tags --depth=1 https://github.com/ModderMule/emule-qt.git e56d1ae5ab65c1db7c9b7cf424d65e33e5492c51
@@ -199,6 +199,7 @@ jobs:
         $code=$LASTEXITCODE; $txt=Get-Content -LiteralPath $log -Raw; Write-Host $txt
         if ($code -eq 0 -or ([regex]::Matches($txt,'FAIL!').Count -ne 2) -or $txt -notmatch 'FAIL!.*removeWhileBeingIndexed\(local-delete\)' -or $txt -notmatch 'FAIL!.*removeWhileBeingIndexed\(unc-delete\)' -or $txt -notmatch 'PASS.*removeWhileBeingIndexed\(local-keep\)' -or $txt -notmatch 'PASS.*removeWhileBeingIndexed\(unc-keep\)') { throw 'Expected torrent removal reproduction not established' }
         Write-Host 'BASELINE_LOCK_AND_TORRENT_DELETE_REPRODUCED'
+        exit 0 # expected native test failures were verified above
     - name: Compile actual patch with exact blobs
       shell: pwsh
       run: |
