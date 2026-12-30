@@ -1,0 +1,179 @@
+name: Validate eMuleQt issue 358 (isolated)
+
+# CI-only branch. The contribution itself contains source and regression tests only.
+'on':
+  push:
+    branches: ['ci/verify-358-once']
+    paths: ['.github/workflows/verify-358-once.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-358-once
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/ci/verify-358-once' && github.repository == 'RivageByte/emule-qt' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      BASE: '052c70691ae02259bfed1d5d6ba0805919bbb477'
+      QT_VERSION: '6.12.1'
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+    steps:
+      - name: Checkout (no persisted credentials)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+
+      - name: Verify exact sources, regression and CI files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/ci/verify-358-once
+          test "$GITHUB_REPOSITORY" = RivageByte/emule-qt
+          git fetch --no-tags --depth=1 https://github.com/ModderMule/emule-qt.git "$BASE"
+          test "$(git rev-parse FETCH_HEAD)" = "$BASE"
+          diff -u <(printf '%s\n' .github/workflows/verify-358-once.yml tests/emule-qt-358-suffix-range.patch) <(git diff --name-only "$BASE" HEAD | LC_ALL=C sort)
+          test "$(git hash-object src/core/webserver/WebServer.cpp)" = 4c43778d10e5146ed2d33fe0a50991130c4968c2
+          test "$(git hash-object tests/tst_WebServer.cpp)" = 8c02445328e04f0d03371551921513809a6c68c3
+          test "$(git hash-object scripts/build-linux-deps.sh)" = c070a7d69cd1ffbed32f6e2fdb5e062944fa6f48
+          test "$(git hash-object .gitmodules)" = f5fe8916ce6d3bcc800755cdbae389017fee9813
+          echo '2a887a74f658b76cb41c371bd60772a468ca0284d15402832675c276e98e7588  tests/emule-qt-358-suffix-range.patch' | sha256sum -c -
+          git apply --check tests/emule-qt-358-suffix-range.patch
+
+      - name: Install only basic release runtime and isolation tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates curl file git iproute2 util-linux python3 libgl1 libegl1 libx11-6 libx11-xcb1 libxcb1 libfontconfig1 libfreetype6 libcom-err2 libgpg-error0
+          df -h "$RUNNER_TEMP"
+
+      - name: Verify loopback-only namespace is available (no daemon yet)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo unshare --net --pid --fork --kill-child -- bash -euo pipefail -c '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 python3 -c "import socket; assert {name for _, name in socket.if_nameindex()} == {\"lo\"}; s=socket.socket(); s.bind((\"127.0.0.1\",0)); print(\"loopback isolation PASS\")"
+          ' verify "$USER"
+
+      - name: Apply only the new regression tests to unmodified upstream code
+        shell: bash
+        run: |
+          set -euo pipefail
+          git apply --include=tests/tst_WebServer.cpp tests/emule-qt-358-suffix-range.patch
+          test "$(git hash-object src/core/webserver/WebServer.cpp)" = 4c43778d10e5146ed2d33fe0a50991130c4968c2
+          test "$(git hash-object tests/tst_WebServer.cpp)" = 400393d197930e5171e2d52bb7cecb422be31319
+          test "$(git diff --name-only)" = tests/tst_WebServer.cpp
+          git submodule update --init external/enodemeta external/specialdlp
+          for dep in external/enodemeta external/specialdlp; do
+            test "$(git -C "$dep" rev-parse HEAD)" = "$(git ls-tree "$BASE" "$dep" | awk '{print $3}')"
+          done
+          test -f external/specialdlp/include/specialdlp.h
+
+      - name: Install pinned public build tools and Qt SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends \
+            build-essential make perl ninja-build pkg-config python3-venv protobuf-compiler \
+            zlib1g-dev liblzma-dev libbz2-dev libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev \
+            libdbus-1-dev libglib2.0-dev libpulse-dev libva-dev libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-dev libx11-xcb-dev libxext-dev libxrandr-dev libxrender-dev libxfixes-dev libxi-dev \
+            libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-render-util0-dev libxcb-shape0-dev libxcb-xinerama0-dev libxcb-xkb-dev libxcb-randr0-dev
+          python3 -m venv "$RUNNER_TEMP/tools358"
+          "$RUNNER_TEMP/tools358/bin/python" -m pip install --disable-pip-version-check --no-cache-dir 'cmake==3.31.6' 'aqtinstall==3.3.0'
+          "$RUNNER_TEMP/tools358/bin/aqt" install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qthttpserver qtwebsockets qtmultimedia qtgrpc -O "$RUNNER_TEMP/Qt358"
+          echo "$RUNNER_TEMP/tools358/bin" >> "$GITHUB_PATH"
+          df -h "$RUNNER_TEMP"
+
+      - name: Build exact public dependencies and test suite (upstream code first), no release packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          qt="$RUNNER_TEMP/Qt358/$QT_VERSION/gcc_64"
+          deps="$RUNNER_TEMP/linux-deps358"
+          build="$RUNNER_TEMP/build358"
+          # Conservative free-space gate; no system image cleanup or storage add-on.
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2{print $4}')" -ge 6291456
+          # Official upstream script pins and verifies OpenSSL/ngtcp2/Boost archives.
+          scripts/build-linux-deps.sh "$deps"
+          cmake -S . -B "$build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DEMULE_RELEASE_DEBUG_INFO=OFF -DCMAKE_PREFIX_PATH="$qt;$deps" \
+            -DOPENSSL_ROOT_DIR="$deps" -DOPENSSL_USE_STATIC_LIBS=OFF \
+            -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$build/bin" \
+            -DEMULE_BITTORRENT=ON -DEMULE_ED3K=OFF -DEMULE_HOSTER_UPLOAD=OFF \
+            -DEMULE_QUIC_NATT=ON -DEMULE_SPECIALDLP=ON \
+            -DEMULE_LOCAL_OCR=OFF \
+            -DEMULE_BUILD_TESTS=ON -DEMULE_LIVE_TESTS=OFF -DEMULE_SEED_FROM_SOURCE_TREE=ON
+          grep -qx 'EMULE_QUIC_NATT:BOOL=ON' "$build/CMakeCache.txt"
+          grep -qx 'EMULE_SPECIALDLP:BOOL=ON' "$build/CMakeCache.txt"
+          grep -qx 'EMULE_ED3K_ACTIVE:INTERNAL=OFF' "$build/CMakeCache.txt"
+          grep -qx 'EMULE_BITTORRENT:BOOL=ON' "$build/CMakeCache.txt"
+          cmake --build "$build" --target tst_WebServer --parallel 2
+          test -x "$build/bin/tst_WebServer"
+          df -h "$RUNNER_TEMP"
+
+      - name: Reproduce all three suffix regressions using the unmodified upstream webserver
+        shell: bash
+        run: |
+          set -euo pipefail
+          qt="$RUNNER_TEMP/Qt358/$QT_VERSION/gcc_64"
+          deps="$RUNNER_TEMP/linux-deps358"
+          tests="$RUNNER_TEMP/build358/bin/tst_WebServer"
+          mkdir -p "$RUNNER_TEMP/home358-baseline"
+          set +e
+          timeout --signal=TERM --kill-after=20s 360s sudo unshare --net --pid --fork --kill-child -- bash -euo pipefail -c '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$2" QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH="$3" QT_PLUGIN_PATH="$4" "$5" previewSuffixWaitsForTheTail previewSuffixWaitsForTheCompleteSize incomingStreamHonoursSuffixRanges
+          ' verify "$USER" "$RUNNER_TEMP/home358-baseline" "$qt/lib:$deps/lib" "$qt/plugins" "$tests" 2>&1 | tee "$RUNNER_TEMP/baseline358.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -gt 0 && test "$rc" -lt 126
+          test "$(grep -c '^FAIL!' "$RUNNER_TEMP/baseline358.log")" -eq 3
+          for case in previewSuffixWaitsForTheTail previewSuffixWaitsForTheCompleteSize incomingStreamHonoursSuffixRanges; do
+            grep -F "FAIL!  : tst_WebServer::$case(" "$RUNNER_TEMP/baseline358.log"
+          done
+          test "$(grep -cE 'Actual.*statusCode.*416' "$RUNNER_TEMP/baseline358.log")" -eq 3
+          test "$(grep -cE 'Expected.*206' "$RUNNER_TEMP/baseline358.log")" -eq 3
+          echo 'Baseline precisely reproduced 416 instead of 206 in the three requests.'
+
+      - name: Apply source fix only and rebuild exact test executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          git apply --exclude=tests/tst_WebServer.cpp tests/emule-qt-358-suffix-range.patch
+          test "$(git hash-object src/core/webserver/HttpByteRange.h)" = 1227cba7b2aae646d48803f8e9cd1e21bbbd2bab
+          test "$(git hash-object src/core/webserver/WebServer.cpp)" = 920dbe0f902849b49c467a2dc630b87716c9cdd7
+          test "$(git hash-object tests/tst_WebServer.cpp)" = 400393d197930e5171e2d52bb7cecb422be31319
+          cmake --build "$RUNNER_TEMP/build358" --target tst_WebServer --parallel 2
+
+      - name: Patched HTTP server (synthetic files, isolated network, no live tests)
+        shell: bash
+        run: |
+          set -euo pipefail
+          qt="$RUNNER_TEMP/Qt358/$QT_VERSION/gcc_64"
+          deps="$RUNNER_TEMP/linux-deps358"
+          tests="$RUNNER_TEMP/build358/bin/tst_WebServer"
+          mkdir -p "$RUNNER_TEMP/home358-patched"
+          timeout --signal=TERM --kill-after=20s 360s sudo unshare --net --pid --fork --kill-child -- bash -euo pipefail -c '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show default)"
+            test -z "$(ip -6 route show default)"
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$2" QT_QPA_PLATFORM=offscreen LD_LIBRARY_PATH="$3" QT_PLUGIN_PATH="$4" "$5" previewSuffixWaitsForTheTail previewSuffixWaitsForTheCompleteSize incomingStreamHonoursSuffixRanges previewStreamsTheWholeRange previewWithoutARangeIsTheWholeFile previewOfAFinishedFileOnASlowDrive ed3kPreviewSeekWaitsForTheBytesWhenSeekingIsOn incomingStreamHonoursARangeRequest incomingStreamServesABoundedRangeWithoutCapping incomingStreamRejectsARangeItCannotSatisfy previewEndProbeIsNotWaitedOut previewRejectsAMissingOrWrongStreamToken incomingRejectsAMissingOrWrongStreamToken
+          ' verify "$USER" "$RUNNER_TEMP/home358-patched" "$qt/lib:$deps/lib" "$qt/plugins" "$tests"
